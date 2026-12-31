@@ -1,0 +1,49 @@
+name: Rebuild Electron package
+run-name: Assemble ${{ inputs.tag }} from asset ${{ inputs.base }}
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        required: true
+        type: string
+      base:
+        required: true
+        type: string
+      patch:
+        required: true
+        type: string
+      digest:
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency: assemble-${{ inputs.tag }}
+jobs:
+  package:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      BASE: ${{ inputs.base }}
+      PATCH: ${{ inputs.patch }}
+      EXPECTED: ${{ inputs.digest }}
+    steps:
+      - name: Check draft and retrieve previous package
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$BASE" =~ ^[0-9]+$ && "$PATCH" =~ ^[0-9]+$ ]]
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          gh api "repos/$GH_REPO/contents/tools/release-delta.mjs?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > delta.mjs
+          gh api "repos/$GH_REPO/releases/assets/$BASE" -H 'Accept: application/octet-stream' > base.7z
+          gh api "repos/$GH_REPO/releases/assets/$PATCH" -H 'Accept: application/octet-stream' > update.delta
+      - name: Verify and attach package to draft
+        run: |
+          set -euo pipefail
+          package="aeonenreiche-x64.nsis.7z"
+          node delta.mjs apply base.7z update.delta "$package" "$EXPECTED"
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          gh release upload "$TAG" "$package"
